@@ -103,6 +103,7 @@ class APIFootballClient:
         self.season = settings.apifootball_season
         self.limiter = _RateLimiter(settings.apifootball_rate_limit_per_min)
         self._cache: dict[str, tuple[float, Any]] = {}
+        self.last_error: str | None = None  # último error del proveedor (para la UI)
 
     # ── HTTP ──────────────────────────────────────────────────────────
     def _get(self, path: str, params: dict[str, Any] | None = None) -> list[dict]:
@@ -253,11 +254,13 @@ class APIFootballClient:
 
     def all_agenda_matches(self) -> list[dict]:
         out: list[dict] = []
+        errors: list[str] = []
         for lid in self.agenda_league_ids:
             try:
                 fixtures = self._season_fixtures(lid)
             except APIFootballError as exc:
                 logger.warning("No se pudo traer la liga %s: %s", lid, exc)
+                errors.append(str(exc))
                 continue
             # Amistosos: solo selecciones mayores masculinas (sin U23/femenino)
             if lid == settings.apifootball_friendlies_league_id:
@@ -266,6 +269,20 @@ class APIFootballClient:
                     if _is_senior_men(m["home"]["name"]) and _is_senior_men(m["away"]["name"])
                 ]
             out.extend(fixtures)
+
+        # Si no se obtuvo NINGÚN fixture y hubo errores, el proveedor está caído
+        # (p. ej. cuenta suspendida / sin acceso). Se registra para avisar en la UI.
+        if not out and errors:
+            msg = errors[0].lower()
+            if "plan" in msg or "free" in msg:
+                self.last_error = "Suscripción de la API vencida (sin acceso al Mundial)"
+            elif "suspend" in msg:
+                self.last_error = "Cuenta de API suspendida"
+            else:
+                self.last_error = "Sin conexión con la API de datos"
+        else:
+            self.last_error = None
+
         self._overlay_live(out)
 
         # Letra de grupo para las tarjetas del Mundial (el fixture no la trae)

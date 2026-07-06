@@ -74,6 +74,7 @@ export interface CarteleraResponse {
   timezone: string;
   source: string;
   is_demo: boolean;
+  provider_error?: string | null;
   title: string;
   agenda: MatchCard[];
   groups: GroupTable[];

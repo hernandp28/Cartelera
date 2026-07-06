@@ -11,8 +11,17 @@ class Settings(BaseSettings):
         env_file=(".env", "../.env"), env_file_encoding="utf-8", extra="ignore"
     )
 
-    # Proveedor de datos: "apifootball" | "thesportsdb" | "sportmonks" | "seed"
-    data_provider: str = "apifootball"
+    # Proveedor: "footballdata" | "apifootball" | "thesportsdb" | "sportmonks" | "seed"
+    data_provider: str = "footballdata"
+
+    # football-data.org v4 (proveedor principal, plan gratuito)
+    footballdata_api_key: str = ""
+    footballdata_base_url: str = "https://api.football-data.org/v4"
+    footballdata_competition: str = "WC"  # FIFA World Cup
+    footballdata_season: str = "2026"
+    footballdata_rate_limit_per_min: int = 10  # plan gratuito
+    # El free tier NO trae goleadores/alineaciones; poner True solo con plan pago.
+    footballdata_fetch_details: bool = False
 
     # API-Football v3 (proveedor principal)
     apifootball_api_key: str = ""
@@ -24,7 +33,7 @@ class Settings(BaseSettings):
     apifootball_rate_limit_per_min: int = 300  # plan Pro
 
     # TheSportsDB (proveedor principal)
-    thesportsdb_api_key: str = "3"  # "3"/"123" = demo limitado; poné tu key premium
+    thesportsdb_api_key: str = "123"  # key pública gratuita (sin registro)
     thesportsdb_base_url: str = "https://www.thesportsdb.com/api/v1/json"
     thesportsdb_league_id: int = 4429  # FIFA World Cup (define los grupos)
     thesportsdb_season: str = "2026"

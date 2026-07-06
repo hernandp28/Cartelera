@@ -61,6 +61,7 @@ class CarteleraResponse(BaseModel):
     timezone: str
     source: str                       # "live" | "seed"
     is_demo: bool                      # True si los datos son del seed DEMO
+    provider_error: str | None = None  # aviso si la API está caída/suspendida
     title: str = "Mundial 2026"
     agenda: list[MatchCard]
     groups: list[GroupTable]

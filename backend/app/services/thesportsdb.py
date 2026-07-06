@@ -13,9 +13,10 @@ Todos los horarios se normalizan a hora Argentina (strTimestamp viene en UTC).
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -44,6 +45,19 @@ _STATUS_MAP = {
 
 class TheSportsDBError(RuntimeError):
     pass
+
+
+_YOUTH_RE = re.compile(r"\bU\d{1,2}\b", re.IGNORECASE)
+
+
+def _is_senior_men(name: str | None) -> bool:
+    """Excluye juveniles (U17..U23) y femenino de los amistosos."""
+    n = name or ""
+    if _YOUTH_RE.search(n):
+        return False
+    if n.endswith(" W") or "women" in n.lower():
+        return False
+    return True
 
 
 class _RateLimiter:
@@ -316,8 +330,44 @@ class TheSportsDBClient:
             if as_ is not None:
                 m["away_score"] = as_
 
+    def _events_on_utc(self, utc_date: str) -> list[dict]:
+        """Partidos de una fecha (eventsday, NO capado en el free tier),
+        filtrados a nuestras ligas (Mundial + amistosos) y normalizados."""
+        data = self._cached(
+            f"day-{utc_date}", "eventsday.php", {"d": utc_date, "s": "Soccer"}
+        )
+        events = data.get("events") or []
+        ids = {str(i) for i in self.agenda_league_ids}
+        friendlies = str(settings.thesportsdb_friendlies_league_id)
+        out: list[dict] = []
+        for e in events:
+            if str(e.get("idLeague")) not in ids:
+                continue
+            m = self._map_event(e)
+            if str(e.get("idLeague")) == friendlies and not (
+                _is_senior_men(m["home"]["name"]) and _is_senior_men(m["away"]["name"])
+            ):
+                continue
+            out.append(m)
+        return out
+
     def matches_on(self, day: str) -> list[dict]:
-        return [m for m in self.all_agenda_matches() if m["date"] == day]
+        """Agenda de un día (hora AR) usando eventsday para las fechas UTC
+        adyacentes (por el desfase horario)."""
+        base = datetime.strptime(day, "%Y-%m-%d").date()
+        seen: set[str] = set()
+        out: list[dict] = []
+        for off in (-1, 0, 1):
+            d = (base + timedelta(days=off)).isoformat()
+            try:
+                for m in self._events_on_utc(d):
+                    if m["date"] == day and str(m["id"]) not in seen:
+                        seen.add(str(m["id"]))
+                        out.append(m)
+            except TheSportsDBError as exc:
+                logger.warning("eventsday %s falló: %s", d, exc)
+        self._overlay_live(out)  # no-op en free (livescore es premium)
+        return out
 
     # --- Goleadores / expulsados (solo para los partidos mostrados) ---
 
@@ -391,47 +441,53 @@ class TheSportsDBClient:
                 m["red_cards"] = reds
 
     def group_tables(self) -> list[dict]:
-        """Tabla de posiciones agrupada por strGroup (lookuptable)."""
-        data = self._cached(
-            "table",
-            "lookuptable.php",
-            {"l": self.league_id, "s": self.season},
-        )
-        rows = data.get("table") or []
-        groups: dict[str, list[dict]] = {}
-        for r in rows:
-            g = (r.get("strGroup") or "").replace("Group ", "").strip()
-            if not g:
-                continue
-            groups.setdefault(g, []).append(r)
+        """Tabla de posiciones desactivada (el free tier no la da y ya no se usa)."""
+        return []
 
-        tables: list[dict] = []
-        for g in sorted(groups):
-            entries = sorted(groups[g], key=lambda x: _to_int(x.get("intRank")) or 99)
-            tables.append({
-                "group": g,
-                "rows": [
-                    {
-                        "position": _to_int(r.get("intRank")) or i + 1,
-                        "team": {
-                            "id": r.get("idTeam"),
-                            "name": es_name(r.get("strTeam")),
-                            "code": None,
-                            "flag_url": flag_for(r.get("strTeam"), r.get("strBadge")),
-                        },
-                        "points": _to_int(r.get("intPoints")) or 0,
-                        "played": _to_int(r.get("intPlayed")) or 0,
-                        "goal_diff": _to_int(r.get("intGoalDifference")) or 0,
-                    }
-                    for i, r in enumerate(entries)
-                ],
-            })
+    # --- Alineaciones (limitadas en el free tier) ─────────────────────
+    def lineups(self, fixture_id: str) -> dict:
+        """Formación/titulares/suplentes desde lookuplineup. En el plan gratuito
+        TheSportsDB limita la cantidad de jugadores, así que puede venir parcial."""
+        _POS = {
+            "Goalkeeper": "ARQ", "Defender": "DEF", "Left-Back": "DEF",
+            "Right-Back": "DEF", "Centre-Back": "DEF", "Midfielder": "MED",
+            "Defensive Midfield": "MED", "Central Midfield": "MED",
+            "Attacking Midfield": "MED", "Left Midfield": "MED",
+            "Right Midfield": "MED", "Forward": "DEL", "Striker": "DEL",
+            "Left Wing": "DEL", "Right Wing": "DEL",
+        }
 
-        # Fallback: si la tabla no trae grupos, los armamos desde los partidos
-        # (equipos y posiciones reales calculadas de los resultados disponibles).
-        if not tables:
-            tables = self._group_tables_from_matches()
-        return tables
+        def player(r: dict) -> dict:
+            return {
+                "name": r.get("strPlayer"),
+                "number": _to_int(r.get("intSquadNumber")),
+                "pos": _POS.get(r.get("strPosition"), r.get("strPosition")),
+            }
+
+        data = self._cached("lineup-" + str(fixture_id), "lookuplineup.php",
+                            {"id": fixture_id})
+        rows = data.get("lineup") or []
+
+        def block(side: str) -> dict | None:
+            rr = [r for r in rows if (r.get("strHome") or "").lower() == side]
+            if not rr:
+                return None
+            return {
+                "team": {
+                    "id": rr[0].get("idTeam"),
+                    "name": es_name(rr[0].get("strTeam")),
+                    "flag_url": flag_for(rr[0].get("strTeam"), rr[0].get("strThumb")),
+                    "logo_url": None,
+                },
+                "coach": None,  # TheSportsDB no da el DT en este endpoint
+                "formation": rr[0].get("strFormation"),
+                "startXI": [player(r) for r in rr
+                            if (r.get("strSubstitute") or "").lower() != "yes"],
+                "substitutes": [player(r) for r in rr
+                                if (r.get("strSubstitute") or "").lower() == "yes"],
+            }
+
+        return {"home": block("yes"), "away": block("no")}
 
     def _group_tables_from_matches(self) -> list[dict]:
         """

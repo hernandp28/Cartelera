@@ -34,11 +34,14 @@ app.include_router(router, prefix="/api")
 
 @app.get("/health", tags=["meta"])
 def health():
+    keys = {
+        "footballdata": bool(settings.footballdata_api_key),
+        "apifootball": bool(settings.apifootball_api_key),
+        "thesportsdb": bool(settings.thesportsdb_api_key),
+    }
     return {
         "status": "ok",
         "data_provider": settings.data_provider,
         "cartelera_source": settings.cartelera_source,
-        "apifootball_league_id": settings.apifootball_league_id,
-        "apifootball_season": settings.apifootball_season,
-        "apifootball_key_set": bool(settings.apifootball_api_key),
+        "key_set": keys.get(settings.data_provider, False),
     }

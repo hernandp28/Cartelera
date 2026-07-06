@@ -33,6 +33,9 @@ _COOLDOWN_SECONDS = 120
 
 
 def _provider_matches_on(day: str) -> list[dict]:
+    if settings.data_provider == "footballdata":
+        from app.services.footballdata import footballdata
+        return footballdata.matches_on(day)
     if settings.data_provider == "apifootball":
         from app.services.apifootball import apifootball
         return apifootball.matches_on(day)
@@ -144,12 +147,18 @@ def _team_tier(m: dict) -> int:
 
 def get_lineups(fixture_id: str) -> dict:
     """Alineaciones (formación, DT, titulares, suplentes) de un partido."""
-    if settings.data_provider == "apifootball":
-        from app.services.apifootball import apifootball
-        try:
+    try:
+        if settings.data_provider == "footballdata":
+            from app.services.footballdata import footballdata
+            return footballdata.lineups(fixture_id)
+        if settings.data_provider == "apifootball":
+            from app.services.apifootball import apifootball
             return apifootball.lineups(int(fixture_id))
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("lineups %s falló: %s", fixture_id, exc)
+        if settings.data_provider == "thesportsdb":
+            from app.services.thesportsdb import thesportsdb
+            return thesportsdb.lineups(fixture_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("lineups %s falló: %s", fixture_id, exc)
     return {"home": None, "away": None}
 
 
@@ -173,18 +182,33 @@ def build_cartelera(day: str) -> dict:
     )
 
     # Goleadores y expulsados: solo para los partidos que se muestran
-    if source == "apifootball":
+    provider_error = None
+    if source == "footballdata":
+        # El free tier no trae goleadores; solo se piden con plan pago.
+        if settings.footballdata_fetch_details:
+            from app.services.footballdata import footballdata
+            footballdata.enrich_with_events(agenda)
+    elif source == "apifootball":
         from app.services.apifootball import apifootball
         apifootball.enrich_with_events(agenda)
     elif source == "thesportsdb":
         from app.services.thesportsdb import thesportsdb
         thesportsdb.enrich_with_timeline(agenda)
 
+    # Si el proveedor está caído (token inválido/plan), avisar en la UI
+    if settings.data_provider == "footballdata":
+        from app.services.footballdata import footballdata
+        provider_error = footballdata.last_error
+    elif settings.data_provider == "apifootball":
+        from app.services.apifootball import apifootball
+        provider_error = apifootball.last_error
+
     return {
         "date": day,
         "timezone": settings.display_timezone,
         "source": source,
         "is_demo": is_demo,
+        "provider_error": provider_error,
         "title": "Mundial 2026",
         "agenda": agenda,
         "groups": _resolve_groups(source),

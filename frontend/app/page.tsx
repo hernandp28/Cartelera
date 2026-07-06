@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Header from "@/components/Header";
 import Agenda from "@/components/Agenda";
-import GroupsCarousel from "@/components/GroupsCarousel";
 import JueganManana from "@/components/JueganManana";
 import LineupModal from "@/components/LineupModal";
 import { fetchCartelera, shiftDate, todayAR } from "@/lib/api";
@@ -165,12 +164,20 @@ export default function Page() {
             </div>
           ) : (
             <>
+              {data?.provider_error && (
+                <div className="shrink-0 rounded-lg bg-brand/15 border border-brand/50 px-4 py-2 flex items-center gap-2 text-sm">
+                  <span className="text-brand font-bold">⚠ {data.provider_error}.</span>
+                  <span className="text-muted">
+                    Revisá tu suscripción en dashboard.api-football.com — sin acceso a
+                    la API no se muestran partidos.
+                  </span>
+                </div>
+              )}
               <Agenda
                 matches={data?.agenda ?? []}
                 onSelect={setSelected}
                 goalIds={goalIds}
               />
-              <GroupsCarousel groups={data?.groups ?? []} />
               <JueganManana matches={data?.tomorrow ?? []} />
             </>
           )}
